@@ -1,6 +1,7 @@
+import json
 from pathlib import Path
 import datetime
-
+from schemas import *
 from contextlib import AsyncExitStack
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -17,12 +18,15 @@ SYSTEM_PROMPT = (
     "- Here is what you currently remember from the memory file:\n{memory}"
 )
 
-
-p = Path(__file__).parent / "workspace"
+ROOT = Path(__file__).parent
+p = ROOT / "workspace"
 p.mkdir(parents=True, exist_ok=True)
 
 #Memory
-mem = Path(__file__).parent / "memory.md"
+mem = ROOT / "memory.md"
+MCP_CONFIG = ROOT / "mcp_config.json"   
+
+
 
 def load_memory() -> str:
     if mem.is_file():
@@ -33,15 +37,20 @@ def save_memory(content:str) -> str:
         f.write(content + "\n")
     return f"Memory saved: {content}"
 #MCP 
-MCP_SERVER = {
-    "fetch": StdioServerParameters(command="uvx", args=["mcp-server-fetch"])
-}
+
 mcp_session: dict[str, ClientSession] = {}
 async def connect_mcp(stack: AsyncExitStack):
-    for name,params in MCP_SERVER.items():
-        read,write = await stack.enter_async_context(stdio_client(params))
-        session = await stack.enter_async_context(ClientSession(read, write))
-        await session.initialize()
+    config = json.loads(MCP_CONFIG.read_text(encoding="utf-8", errors="replace"))
+    for name,spec in config["mcp_servers"].items():
+        params = StdioServerParameters(command=spec["command"], args=spec["args"])
+        try:
+            read, write = await stack.enter_async_context(stdio_client(params))
+            session = await stack.enter_async_context(ClientSession(read, write))
+            await session.initialize()
+        except Exception as e:
+            print(f"Failed to connect to MCP server: {name}. Error: {e}")
+            continue
+        
 
         tools = (await session.list_tools()).tools
         for tool in tools:

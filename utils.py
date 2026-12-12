@@ -5,14 +5,29 @@ import json
 from dotenv import load_dotenv
 load_dotenv(override=True)
 
-client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"),
-                    base_url=os.getenv("OPENAI_API_BASE")
+model = "chatgpt"
+modelConfig = MODEL[model]
+
+client = AsyncOpenAI(api_key=modelConfig.api_key,
+                    base_url=modelConfig.base_url
                     )
 
 
 def check_env_vars():
-    if (os.getenv("OPENAI_API_KEY") is None) or (os.getenv("OPENAI_API_BASE") is None) or (os.getenv("GPT_MODEL") is None):
-        raise ValueError("Please set the OPENAI_API_KEY, OPENAI_API_BASE, and GPT_MODEL environment variables in the .env file.")
+    required_vars = [
+        "OPENAI_API_KEY",
+        "OPENAI_API_BASE",
+        "GPT_MODEL",
+        "ANTHROPIC_API_BASE",
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_MODEL",
+        "GOOGLE_API_BASE",
+        "GOOGLE_API_KEY",
+        "GEMINI_MODEL"
+    ]
+    missing_vars = [var for var in required_vars if not os.getenv(var)]
+    if missing_vars:
+        print(f"Missing required environment variables: {', '.join(missing_vars)}")
 
 async def resolve_tool(name: str, args: dict):
     if name in TOOLS:
@@ -28,7 +43,7 @@ async def chat(user_input:str) -> str:
     while True:
         response = await client.chat.completions.create(
             messages=messages,
-            model = os.getenv("GPT_MODEL"),
+            model = modelConfig.model,
             tools= TOOLS_DESCRIPTION
             )
         message = response.choices[0].message
@@ -41,4 +56,37 @@ async def chat(user_input:str) -> str:
             result = await resolve_tool(call.function.name, args)
             print(result)
             messages.append({"role": "tool", "tool_call_id": call.id, "content": str(result)})
+
+def handle_command(line: str) -> bool:
+    global model
+    global modelConfig
+    global client
+    if not line.startswith("/"):
+        return False
+    cmd,_, args = line.partition(" ")
+    if cmd == "/models":
+        for name,config in MODEL.items():
+            marker = "*" if name == model else " "
+            print(f"{marker} {name}: {config.model}  {config.base_url}")
+        return True
+    elif cmd == "/model":
+        if args in MODEL:
+            model = args
+            modelConfig = MODEL[model]
+            client = AsyncOpenAI(api_key=MODEL[model].api_key,
+                    base_url=MODEL[model].base_url)
+            print(f"Switched to model: {model}  {MODEL[model].model}")
+        else:
+            print(f"Unknown model: {args}. Available models: {', '.join(MODEL.keys())}")
+        return True
+    elif cmd == "/tools":
+        for tool in TOOLS_DESCRIPTION:
+            fn = tool["function"]
+            origin = "[LOCAL]" if fn["name"] in TOOLS else "[MCP]"
+            print(f"{origin} {fn['name']}: {fn['description']}")
+        return True
+    elif cmd == "/memory":
+        print(load_memory())
+        return True
+
             
